@@ -1,0 +1,49 @@
+name: release
+# Builds the voice file out of source/, checks that it's exactly the one that was tested, and puts everything into one zip
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        default: '1.2'
+permissions:
+  contents: write
+jobs:
+  zip:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put it together
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -yq gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32 cmake zip
+          git clone -q --depth 1 --branch v1.5.2 https://github.com/xiph/opus /tmp/opus
+          test "$(git -C /tmp/opus rev-parse HEAD)" = ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+          opus() {
+            cmake -S /tmp/opus -B /tmp/opus/$1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=$4 -DCMAKE_C_COMPILER=$2-w64-mingw32-gcc \
+              -DCMAKE_C_FLAGS="$3" -DOPUS_STACK_PROTECTOR=OFF -DOPUS_FORTIFY_SOURCE=OFF -DOPUS_X86_PRESUME_SSE=ON -DOPUS_X86_PRESUME_SSE2=ON >/dev/null
+            cmake --build /tmp/opus/$1 -j 4 --target opus >/dev/null
+          }
+          opus bw x86_64 "" AMD64
+          opus bw32 i686 "-msse2 -mfpmath=sse" x86
+          B=z/garrysmod/lua/bin
+          mkdir -p $B z/source
+          cp source/* z/source/
+          cp /tmp/opus/COPYING z/source/Opus_license.txt
+          OPUS=/tmp/opus sh source/build.sh
+          mv source/*.dll $B/
+          (cd $B && sha256sum -c -) <<'S'
+          b7f4a6dca556ee6d5e9087b4dacd7bc74af5036963546e66137d447f986e18bc  gmsv_fhvoice_win64.dll
+          6f53db3452a488ae0f0f748ec200788768c91274d90dec9fb5abc07681390048  gmsv_fhvoice_win32.dll
+          S
+          cp zip/INSTALL.bat zip/READ_ME.txt z/
+          sed -i 's/\r*$/\r/' z/INSTALL.bat z/READ_ME.txt
+          sed -i '1s/^/\xef\xbb\xbf/' z/READ_ME.txt
+          (cd z && zip -qrX ../Aizen_Voices.zip INSTALL.bat READ_ME.txt garrysmod source)
+          ls -la Aizen_Voices.zip
+      - name: Release it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "Works with every version of Garry's Mod now. The old one only knew one of them, so for many hosts nothing happened." "" "Only the person who hosts needs this. Unzip it, close Garry's Mod and start INSTALL.bat. When you host the chat tells you whether it works." "" "Теперь работает с любой версией Garry's Mod. Старый файл знал только одну из них, поэтому у многих хостов ничего не происходило." "" "Нужно только тому, кто хостит. Распакуй, закрой Garry's Mod и запусти INSTALL.bat. Когда хостишь, в чате будет написано, работает ли это." > notes.md
+          gh release create "v${{ inputs.version }}" Aizen_Voices.zip --title "Aizen Voices ${{ inputs.version }}" --notes-file notes.md
